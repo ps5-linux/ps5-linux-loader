@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch: # build only, no release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      SDK_VERSION: v0.50
+      SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
+      LLVM_CONFIG: /usr/bin/llvm-config-18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install ps5-payload-sdk
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "https://github.com/ps5-payload-dev/sdk/releases/download/$SDK_VERSION/ps5-payload-sdk.zip"
+          echo "$SDK_SHA256  ps5-payload-sdk.zip" | sha256sum -c
+          unzip -q ps5-payload-sdk.zip
+
+      - name: Build
+        run: |
+          make PS5_PAYLOAD_SDK="$RUNNER_TEMP/ps5-payload-sdk"
+          sha256sum bin/ps5-linux-loader.elf
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ps5-linux-loader
+          path: bin/ps5-linux-loader.elf
+
+      # Fails if the release already has an ELF, rather than replacing it.
+      - name: Publish release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" bin/ps5-linux-loader.elf
+          else
+            gh release create "$TAG" bin/ps5-linux-loader.elf --verify-tag --title "$TAG" --generate-notes
+          fi
